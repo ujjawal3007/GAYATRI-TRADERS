@@ -1,16 +1,73 @@
 const menuToggle = document.querySelector(".menu-toggle");
 const mainNav = document.querySelector(".main-nav");
+const storePages = {
+  "/": { sections: ["home-hero", "trust-strip"], title: "Gayatri Traders | Premium Rice" },
+  "/products": { sections: ["products"], title: "Our Rice | Gayatri Traders" },
+  "/wishlist": { sections: ["wishlist"], title: "Wishlist | Gayatri Traders" },
+  "/process": { sections: ["process"], title: "Our Process | Gayatri Traders" },
+  "/about": { sections: ["about"], title: "About Us | Gayatri Traders" },
+  "/contact": { sections: ["contact"], title: "Contact | Gayatri Traders" },
+  "/track-order": { sections: ["track-order"], title: "Track Order | Gayatri Traders" },
+};
+
+function showStorePage(pathname = window.location.pathname) {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const page = storePages[path] || storePages["/"];
+  document.querySelectorAll("main > section").forEach((section) => {
+    section.hidden = !page.sections.includes(section.id);
+  });
+  mainNav.querySelectorAll("a[data-page-link]").forEach((link) => {
+    link.classList.toggle("active", link.pathname === path);
+  });
+  if (path === "/track-order") {
+    const orderId = new URLSearchParams(window.location.search).get("orderId");
+    const orderIdInput = document.querySelector("#track-order-id");
+    if (orderIdInput && /^[a-f\d]{24}$/i.test(orderId || "")) orderIdInput.value = orderId;
+  }
+  document.title = page.title;
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest("a[data-page-link]");
+  if (!link || link.origin !== window.location.origin) return;
+
+  event.preventDefault();
+  const destination = `${link.pathname}${link.search}`;
+  if (`${window.location.pathname}${window.location.search}` !== destination) {
+    window.history.pushState({}, "", destination);
+  }
+  showStorePage(link.pathname);
+});
+
+window.addEventListener("popstate", () => showStorePage());
+showStorePage();
+
+function closeNavigation() {
+  mainNav.classList.remove("open");
+  menuToggle?.setAttribute("aria-expanded", "false");
+  menuToggle?.setAttribute("aria-label", "Open menu");
+}
 
 menuToggle?.addEventListener("click", () => {
   const isOpen = mainNav.classList.toggle("open");
   menuToggle.setAttribute("aria-expanded", String(isOpen));
+  menuToggle.setAttribute("aria-label", isOpen ? "Close menu" : "Open menu");
 });
 
 mainNav?.querySelectorAll("a").forEach((link) => {
-  link.addEventListener("click", () => {
-    mainNav.classList.remove("open");
-    menuToggle?.setAttribute("aria-expanded", "false");
-  });
+  link.addEventListener("click", closeNavigation);
+});
+
+document.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element) || !mainNav.classList.contains("open")) return;
+  if (!mainNav.contains(event.target) && !menuToggle.contains(event.target)) closeNavigation();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && mainNav.classList.contains("open")) closeNavigation();
 });
 
 const productShelves = [
@@ -63,6 +120,26 @@ const productShelves = [
 
 const weights = [1, 5, 10, 20, 30];
 const productShelvesElement = document.querySelector("#product-shelves");
+const wishlistCount = document.querySelector("#wishlist-count");
+const wishlistItemsElement = document.querySelector("#wishlist-items");
+const wishlistEmptyMessage = document.querySelector("#wishlist-empty");
+const wishlistStatus = document.querySelector("#wishlist-status");
+const wishlistToggle = document.querySelector(".wishlist-toggle");
+const wishlistStorageKey = "gayatriWishlist";
+
+function readWishlist() {
+  try {
+    const savedItems = JSON.parse(window.localStorage.getItem(wishlistStorageKey) || "[]");
+    if (!Array.isArray(savedItems)) throw new TypeError("Saved wishlist data is not a list.");
+    const knownNames = new Set(productShelves.flatMap((shelf) => shelf.products.map((product) => product.name)));
+    return new Set(savedItems.filter((name) => typeof name === "string" && knownNames.has(name)));
+  } catch (error) {
+    console.error("Could not read the saved wishlist:", error.message);
+    return new Set();
+  }
+}
+
+const wishlist = readWishlist();
 
 function formatPrice(amount) {
   return `₹${amount.toLocaleString("en-IN")}`;
@@ -73,7 +150,7 @@ productShelvesElement.innerHTML = productShelves.map((shelf) => `
     <h3 class="shelf-title">${shelf.title}</h3>
     <div class="product-grid">
       ${shelf.products.map((product) => `
-        <article class="product-card" data-rate="${product.rate}">
+        <article class="product-card" data-rate="${product.rate}" data-search="${`${shelf.title} ${product.name}`.toLowerCase()}">
           <button class="product-image product-image-button ${product.image}${product.photos ? " has-photo" : ""}" type="button" aria-label="View ${product.name}, 1 kg pack image full size">
             ${product.photos
               ? `<img class="product-photo" src="${product.photos[1]}" alt="${product.name}, 1 kg pack" loading="lazy">`
@@ -90,7 +167,10 @@ productShelvesElement.innerHTML = productShelves.map((shelf) => `
                 <strong>${formatPrice(product.rate)} / kg</strong>
                 <span class="pack-price">Pack: ${formatPrice(product.rate)}</span>
               </div>
-              <a href="#contact" aria-label="Contact us about ${product.name}">Details ↗</a>
+              <div class="product-shortcuts">
+                <button class="wishlist-button" type="button" aria-pressed="false" aria-label="Add ${product.name} to wishlist">♡</button>
+                <a href="/contact" data-page-link aria-label="Contact us about ${product.name}">Details ↗</a>
+              </div>
             </div>
             <div class="product-actions">
               <button class="add-to-cart" type="button">Add to Cart</button>
@@ -102,6 +182,87 @@ productShelvesElement.innerHTML = productShelves.map((shelf) => `
     </div>
   </section>
 `).join("");
+
+function saveWishlist() {
+  try {
+    window.localStorage.setItem(wishlistStorageKey, JSON.stringify([...wishlist]));
+    wishlistStatus.textContent = "";
+    return true;
+  } catch (error) {
+    console.error("Could not save the wishlist:", error.message);
+    wishlistStatus.textContent = "Could not save your wishlist on this device.";
+    return false;
+  }
+}
+
+function syncWishlistControls() {
+  wishlistCount.textContent = String(wishlist.size);
+  wishlistToggle.setAttribute("aria-label", `Wishlist, ${wishlist.size} saved product${wishlist.size === 1 ? "" : "s"}`);
+  productShelvesElement.querySelectorAll(".product-card").forEach((card) => {
+    const name = card.querySelector("h4").textContent;
+    const button = card.querySelector(".wishlist-button");
+    const isSaved = wishlist.has(name);
+    button.setAttribute("aria-pressed", String(isSaved));
+    button.setAttribute("aria-label", `${isSaved ? "Remove" : "Add"} ${name} ${isSaved ? "from" : "to"} wishlist`);
+    button.textContent = isSaved ? "♥" : "♡";
+    button.classList.toggle("saved", isSaved);
+  });
+}
+
+function renderWishlist() {
+  wishlistItemsElement.replaceChildren();
+  wishlistEmptyMessage.hidden = wishlist.size > 0;
+  [...wishlist].forEach((name) => {
+    const product = productShelves.flatMap((shelf) => shelf.products).find((item) => item.name === name);
+    if (!product) return;
+
+    const card = document.createElement("article");
+    card.className = "wishlist-item";
+    const details = document.createElement("div");
+    const title = document.createElement("h3");
+    title.textContent = product.name;
+    const price = document.createElement("p");
+    price.textContent = `${formatPrice(product.rate)} per kg`;
+    details.append(title, price);
+
+    const actions = document.createElement("div");
+    actions.className = "wishlist-item-actions";
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.dataset.wishlistAdd = product.name;
+    addButton.textContent = "Add to cart";
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.dataset.wishlistRemove = product.name;
+    removeButton.textContent = "Remove";
+    actions.append(addButton, removeButton);
+    card.append(details, actions);
+    wishlistItemsElement.append(card);
+  });
+}
+
+function filterProducts() {
+  const query = document.querySelector("#product-search-input").value.trim().toLowerCase();
+  let visibleCount = 0;
+  productShelvesElement.querySelectorAll(".product-shelf").forEach((shelf) => {
+    let shelfCount = 0;
+    shelf.querySelectorAll(".product-card").forEach((card) => {
+      const matches = card.dataset.search.includes(query);
+      card.hidden = !matches;
+      if (matches) shelfCount += 1;
+    });
+    shelf.hidden = shelfCount === 0;
+    visibleCount += shelfCount;
+  });
+  document.querySelector("#product-search-status").textContent = query
+    ? `${visibleCount} rice variety${visibleCount === 1 ? "" : "ies"} found.`
+    : `${visibleCount} rice varieties available.`;
+}
+
+document.querySelector("#product-search-input").addEventListener("input", filterProducts);
+filterProducts();
+renderWishlist();
+syncWishlistControls();
 
 const cart = [];
 let pendingOrderItems = [];
@@ -119,12 +280,10 @@ const orderSubmit = orderForm.querySelector('button[type="submit"]');
 const photoDialog = document.querySelector("#photo-dialog");
 const imagePreview = document.querySelector("#image-preview");
 const photoCaption = document.querySelector("#photo-caption");
-const authStatus = document.querySelector("#auth-status");
-const authSetupNote = document.querySelector("#auth-setup-note");
-const googleSignInButton = document.querySelector("#google-signin-button");
-const emailRegisterForm = document.querySelector("#email-register-form");
-const emailVerifyForm = document.querySelector("#email-verify-form");
-const emailLoginForm = document.querySelector("#email-login-form");
+const trackOrderForm = document.querySelector("#track-order-form");
+const trackOrderMessage = document.querySelector("#track-order-message");
+const trackOrderResult = document.querySelector("#track-order-result");
+const trackOrderSubmit = trackOrderForm.querySelector('button[type="submit"]');
 
 function getSelectedProduct(card) {
   return {
@@ -210,6 +369,61 @@ function openOrderForm(items) {
   orderDialog.showModal();
 }
 
+function showOrderConfirmation(orderId) {
+  orderStatus.replaceChildren(document.createTextNode(`Order saved successfully. Reference: ${orderId} `));
+  const link = document.createElement("a");
+  link.href = `/track-order?orderId=${encodeURIComponent(orderId)}`;
+  link.dataset.pageLink = "";
+  link.textContent = "Track this order";
+  orderStatus.append(link);
+}
+
+function renderTrackedOrder(order) {
+  trackOrderResult.replaceChildren();
+  const heading = document.createElement("h3");
+  heading.textContent = `Order ${order.orderId}`;
+  const summary = document.createElement("p");
+  summary.className = "tracked-order-meta";
+  summary.textContent = `Status: ${order.status} · Payment: ${order.paymentStatus} · ${formatPrice(order.totalAmount)}`;
+  trackOrderResult.append(heading, summary);
+
+  if (order.status === "cancelled") {
+    const cancelled = document.createElement("p");
+    cancelled.className = "tracking-cancelled";
+    cancelled.textContent = "This order has been cancelled.";
+    trackOrderResult.append(cancelled);
+  } else {
+    const statusOrder = ["pending", "shipped", "delivered"];
+    const currentStep = statusOrder.indexOf(order.status);
+    const timeline = document.createElement("ol");
+    timeline.className = "tracking-steps";
+    statusOrder.forEach((status, index) => {
+      const step = document.createElement("li");
+      step.textContent = status === "pending" ? "Order received" : status.charAt(0).toUpperCase() + status.slice(1);
+      if (currentStep >= index) step.classList.add("complete");
+      timeline.append(step);
+    });
+    trackOrderResult.append(timeline);
+  }
+
+  const items = document.createElement("p");
+  items.className = "tracked-order-items";
+  items.textContent = order.items.map((item) => `${item.quantity} × ${item.name}, ${item.weight} kg`).join(" · ");
+  trackOrderResult.append(items);
+  trackOrderResult.hidden = false;
+}
+
+function addToCart(selection) {
+  const existingItem = cart.find((item) => item.name === selection.name && item.weight === selection.weight);
+  if (existingItem) {
+    existingItem.quantity += 1;
+  } else {
+    cart.push({ ...selection, quantity: 1 });
+  }
+  renderCart();
+  cartDialog.showModal();
+}
+
 productShelvesElement.querySelectorAll(".product-card").forEach((card) => {
   const productName = card.querySelector("h4").textContent;
   const productPhoto = card.querySelector(".product-photo");
@@ -260,20 +474,45 @@ productShelvesElement.querySelectorAll(".product-card").forEach((card) => {
   });
 
   card.querySelector(".add-to-cart").addEventListener("click", () => {
-    const selection = getSelectedProduct(card);
-    const existingItem = cart.find((item) => item.name === selection.name && item.weight === selection.weight);
-    if (existingItem) {
-      existingItem.quantity += 1;
-    } else {
-      cart.push({ ...selection, quantity: 1 });
-    }
-    renderCart();
-    cartDialog.showModal();
+    addToCart(getSelectedProduct(card));
+  });
+
+  card.querySelector(".wishlist-button").addEventListener("click", () => {
+    if (wishlist.has(productName)) wishlist.delete(productName);
+    else wishlist.add(productName);
+    saveWishlist();
+    renderWishlist();
+    syncWishlistControls();
   });
 
   card.querySelector(".buy-now").addEventListener("click", () => {
     openOrderForm([{ ...getSelectedProduct(card), quantity: 1 }]);
   });
+});
+
+wishlistItemsElement.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const removeButton = event.target.closest("button[data-wishlist-remove]");
+  if (removeButton) {
+    wishlist.delete(removeButton.dataset.wishlistRemove);
+    saveWishlist();
+    renderWishlist();
+    syncWishlistControls();
+    return;
+  }
+  const addButton = event.target.closest("button[data-wishlist-add]");
+  if (!addButton) return;
+  const product = productShelves.flatMap((shelf) => shelf.products)
+    .find((item) => item.name === addButton.dataset.wishlistAdd);
+  if (product) addToCart({ name: product.name, weight: 1, rate: product.rate });
+});
+
+window.addEventListener("storage", (event) => {
+  if (event.key !== wishlistStorageKey) return;
+  wishlist.clear();
+  readWishlist().forEach((name) => wishlist.add(name));
+  renderWishlist();
+  syncWishlistControls();
 });
 
 cartItemsElement.addEventListener("click", (event) => {
@@ -294,71 +533,35 @@ cartItemsElement.addEventListener("click", (event) => {
 });
 
 document.querySelector("#cart-toggle").addEventListener("click", () => cartDialog.showModal());
-document.querySelector("#sign-in-toggle").addEventListener("click", () => document.querySelector("#sign-in-dialog").showModal());
 document.querySelectorAll("[data-close-dialog]").forEach((button) => {
   button.addEventListener("click", () => button.closest("dialog").close());
-});
-
-emailRegisterForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const formData = new FormData(emailRegisterForm);
-  const email = String(formData.get("email")).trim();
-  try {
-    const result = await postJson("/api/auth/register", {
-      name: String(formData.get("name")).trim(),
-      email,
-      password: String(formData.get("password")),
-    });
-    document.querySelector("#verify-email").value = email;
-    authStatus.textContent = result.message;
-  } catch (error) {
-    authStatus.textContent = error.message;
-  }
-});
-
-emailVerifyForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const formData = new FormData(emailVerifyForm);
-  try {
-    const result = await postJson("/api/auth/verify-email", {
-      email: String(formData.get("email")).trim(),
-      otp: String(formData.get("otp")).trim(),
-    });
-    completeCustomerSignIn(result);
-  } catch (error) {
-    authStatus.textContent = error.message;
-  }
-});
-
-document.querySelector("#resend-verification").addEventListener("click", async () => {
-  try {
-    const result = await postJson("/api/auth/resend-verification", {
-      email: document.querySelector("#verify-email").value.trim(),
-    });
-    authStatus.textContent = result.message;
-  } catch (error) {
-    authStatus.textContent = error.message;
-  }
-});
-
-emailLoginForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const formData = new FormData(emailLoginForm);
-  try {
-    const result = await postJson("/api/auth/login", {
-      email: String(formData.get("email")).trim(),
-      password: String(formData.get("password")),
-    });
-    completeCustomerSignIn(result);
-  } catch (error) {
-    authStatus.textContent = error.message;
-  }
 });
 
 checkoutCart.addEventListener("click", () => {
   if (cart.length === 0) return;
   cartDialog.close();
   openOrderForm(cart);
+});
+
+trackOrderForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  trackOrderSubmit.disabled = true;
+  trackOrderResult.hidden = true;
+  trackOrderMessage.textContent = "Looking up your order...";
+  const formData = new FormData(trackOrderForm);
+
+  try {
+    const result = await postJson("/api/orders/track", {
+      orderId: String(formData.get("orderId")).trim(),
+      email: String(formData.get("email")).trim(),
+    });
+    renderTrackedOrder(result.order);
+    trackOrderMessage.textContent = "";
+  } catch (error) {
+    trackOrderMessage.textContent = error.message;
+  } finally {
+    trackOrderSubmit.disabled = false;
+  }
 });
 
 orderForm.addEventListener("submit", async (event) => {
@@ -425,7 +628,7 @@ orderForm.addEventListener("submit", async (event) => {
     }
 
     if (!orderId) throw new Error("The server did not return an order reference.");
-    orderStatus.textContent = `Order saved successfully. Reference: ${orderId}`;
+    showOrderConfirmation(orderId);
     cart.splice(0, cart.length);
     pendingOrderItems = [];
     renderCart();
@@ -458,55 +661,4 @@ function loadRazorpayScript() {
   });
 }
 
-async function setupGoogleSignIn() {
-  try {
-    const response = await fetch("/api/config", { cache: "no-store" });
-    if (!response.ok) throw new Error("Could not load sign-in configuration.");
-    const { googleClientId } = await response.json();
-    if (!googleClientId) {
-      authSetupNote.textContent = "Google sign-in is unavailable until GOOGLE_CLIENT_ID is configured.";
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = () => {
-      window.google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: async ({ credential }) => {
-          authStatus.textContent = "Verifying your Google account...";
-          try {
-            const result = await postJson("/api/auth/google", { credential });
-            completeCustomerSignIn(result);
-          } catch (error) {
-            authStatus.textContent = error.message;
-          }
-        },
-      });
-      window.google.accounts.id.renderButton(googleSignInButton, {
-        theme: "outline",
-        size: "large",
-        text: "continue_with",
-        width: 320,
-      });
-      authSetupNote.textContent = "Your Google account is verified securely by the server.";
-    };
-    script.onerror = () => {
-      authSetupNote.textContent = "Google sign-in could not be loaded. Please try again later.";
-    };
-    document.head.append(script);
-  } catch (error) {
-    authSetupNote.textContent = error.message;
-  }
-}
-
-function completeCustomerSignIn(result) {
-  localStorage.setItem("userToken", result.token);
-  authStatus.textContent = "Signed in successfully.";
-  document.querySelector("#sign-in-dialog").close();
-}
-
 renderCart();
-setupGoogleSignIn();

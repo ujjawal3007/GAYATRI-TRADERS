@@ -106,7 +106,7 @@ exports.markPaymentCollected = async (req, res) => {
     if (order.paymentMethod !== 'COD') {
       return res.status(400).json({ success: false, message: 'Only COD orders can be collected here.' });
     }
-    if (order.status === 'cancelled') {
+     if (order.status === 'cancelled') {
       return res.status(400).json({ success: false, message: 'Cancelled orders cannot be collected.' });
     }
     if (order.paymentStatus === 'paid') {

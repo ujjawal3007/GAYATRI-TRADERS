@@ -1,0 +1,5 @@
+node_modules/
+.env
+gayatri-traders/build/
+Backend/uploads/
+*.log

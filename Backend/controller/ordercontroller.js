@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Order = require('../model/order.model');
 const sendEmail = require('../utilis/sendEmail');
 const { CheckoutValidationError, validateCheckout } = require('../utilis/validateCheckout');
@@ -40,6 +41,36 @@ const createOrder = async (req, res) => {
     }
     console.error('Could not create COD order:', error);
     return res.status(500).json({ success: false, message: 'Could not save your order.' });
+  }
+};
+
+const trackOrder = async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  if (!mongoose.Types.ObjectId.isValid(orderId) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return res.status(400).json({ message: 'Enter a valid order reference and checkout email.' });
+  }
+
+  try {
+    const order = await Order.findOne({ _id: orderId, customerEmail: email })
+      .select('_id status paymentStatus paymentMethod totalAmount createdAt items.name items.weight items.quantity');
+    if (!order) return res.status(404).json({ message: 'No order matched that reference and email.' });
+
+    return res.json({
+      order: {
+        orderId: String(order._id),
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentMethod: order.paymentMethod,
+        totalAmount: order.totalAmount,
+        createdAt: order.createdAt,
+        items: order.items.map(({ name, weight, quantity }) => ({ name, weight, quantity }))
+      }
+    });
+  } catch (error) {
+    console.error('Could not track order:', error.message);
+    return res.status(500).json({ message: 'Could not look up this order.' });
   }
 };
 
@@ -90,4 +121,4 @@ const updateOrderStatus = async (req, res) => {
   }
 };
 
-module.exports = { createOrder, myOrders, getOrders, updateOrderStatus };
+module.exports = { createOrder, trackOrder, myOrders, getOrders, updateOrderStatus };

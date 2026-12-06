@@ -1,5 +1,5 @@
 const Product = require('../model/product.model.js');
-const cloudinary = require('../config/cloudinary.js');
+const cloudinary = require('./config/cloudinary.js');
 
 //GET PRODUCT_RATES
 

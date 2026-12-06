@@ -12,6 +12,7 @@
   "main": "Ujjawal Singh",
   "scripts": {
     "test": "node --test",
+    "migrate:auth-indexes": "node migrateAuthIndexes.js",
     "start": "node server.js"
   },
   "dependencies": {

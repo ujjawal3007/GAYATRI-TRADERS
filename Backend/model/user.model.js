@@ -8,8 +8,14 @@ const userSchema = new mongoose.Schema({
     email: {
         type: String,
         unique: true,
-        required: true,
+        sparse: true,
         lowercase: true,
+        trim: true
+    },
+    phone: {
+        type: String,
+        unique: true,
+        sparse: true,
         trim: true
     },
     password: {
@@ -36,5 +42,10 @@ const userSchema = new mongoose.Schema({
     googleId: { type: String, default: null }
 });
 
+userSchema.pre('validate', function requireContact() {
+    if (!this.email && !this.phone) {
+        this.invalidate('email', 'An email address or phone number is required.');
+    }
+});
 
 module.exports = mongoose.models.User || mongoose.model('User', userSchema);

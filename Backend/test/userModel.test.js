@@ -21,3 +21,22 @@ test('Password accounts require a password', async () => {
   });
   await assert.rejects(user.validate(), /password/);
 });
+
+test('Phone-only password accounts are valid', async () => {
+  const user = new User({
+    name: 'Test Customer',
+    phone: '+919876543210',
+    password: 'hashed-password',
+    authProvider: 'password'
+  });
+  await assert.doesNotReject(user.validate());
+});
+
+test('Accounts require an email address or phone number', async () => {
+  const user = new User({
+    name: 'Test Customer',
+    password: 'hashed-password',
+    authProvider: 'password'
+  });
+  await assert.rejects(user.validate(), /email address or phone number/);
+});

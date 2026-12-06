@@ -1,0 +1,10 @@
+{
+  "scripts": {
+    "build": "npm --prefix gayatri-traders run build",
+    "prestart": "npm run build",
+    "start": "npm --prefix Backend start"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.4"
+  }
+}
