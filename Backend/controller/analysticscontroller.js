@@ -1,5 +1,18 @@
+const crypto = require('node:crypto');
+const mongoose = require('mongoose');
 const Order = require('../model/order.model');
 const Product = require('../model/product.model');
+const { parsePagination, setPaginationHeaders } = require('../utilis/pagination');
+
+function logRequestError(operation, error) {
+  console.error(`${operation}:`, error);
+}
+
+function isValidDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 // 1. Complete Dashboard Overview + Low Stock Alert
 exports.getDashboardOverview = async (req, res) => {
@@ -58,7 +71,8 @@ exports.getDashboardOverview = async (req, res) => {
       recentOrders
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Dashboard error', error: error.message });
+    logRequestError('Could not load analytics dashboard', error);
+    res.status(500).json({ success: false, message: 'Could not load the dashboard.' });
   }
 };
 
@@ -76,62 +90,95 @@ exports.getRevenueCollection = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Provide both start and end dates.' });
     }
     if (startDate && endDate) {
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+      if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate) || startDate > endDate) {
         return res.status(400).json({ success: false, message: 'Choose a valid date range.' });
       }
       query.createdAt = {
-        $gte: start,
-        $lte: new Date(end.setHours(23, 59, 59, 999))
+        $gte: new Date(`${startDate}T00:00:00.000Z`),
+        $lte: new Date(`${endDate}T23:59:59.999Z`)
       };
     }
 
-    const transactions = await Order.find(query)
-      .sort({ createdAt: -1 })
-      .select('address customerEmail items totalAmount paymentMethod paymentStatus status createdAt')
-      .limit(500);
+    const pagination = parsePagination(req.query, { defaultLimit: 500, maxLimit: 500 });
+    if (!pagination) {
+      return res.status(400).json({ success: false, message: 'Page and limit must be positive integers.' });
+    }
+    const [transactions, total] = await Promise.all([
+      Order.find(query)
+        .sort({ createdAt: -1 })
+        .select('address customerEmail items totalAmount paymentMethod paymentStatus status createdAt')
+        .skip(pagination.skip)
+        .limit(pagination.limit),
+      Order.countDocuments(query)
+    ]);
 
+    setPaginationHeaders(res, pagination, total);
     res.status(200).json({ success: true, transactions });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Revenue error', error: error.message });
+    logRequestError('Could not load revenue report', error);
+    res.status(500).json({ success: false, message: 'Could not load the revenue report.' });
   }
 };
 
 // 3. Collect COD Payment (Mark Paid)
 exports.markPaymentCollected = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ success: false, message: 'Order reference is invalid.' });
+  }
+
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ success: false, message: 'Order nahi mila' });
-    if (order.paymentMethod !== 'COD') {
+    const order = await Order.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        paymentMethod: 'COD',
+        status: { $ne: 'cancelled' },
+        paymentStatus: { $ne: 'paid' }
+      },
+      {
+        $set: {
+          paymentStatus: 'paid',
+          paymentId: `COD_PAID_${crypto.randomBytes(12).toString('hex')}`
+        }
+      },
+      { new: true, runValidators: true }
+    );
+    if (order) {
+      return res.status(200).json({ success: true, message: 'COD payment collected.', order });
+    }
+
+    const currentOrder = await Order.findById(req.params.id).select('paymentMethod status paymentStatus');
+    if (!currentOrder) return res.status(404).json({ success: false, message: 'Order not found.' });
+    if (currentOrder.paymentMethod !== 'COD') {
       return res.status(400).json({ success: false, message: 'Only COD orders can be collected here.' });
     }
-     if (order.status === 'cancelled') {
+    if (currentOrder.status === 'cancelled') {
       return res.status(400).json({ success: false, message: 'Cancelled orders cannot be collected.' });
     }
-    if (order.paymentStatus === 'paid') {
+    if (currentOrder.paymentStatus === 'paid') {
       return res.status(409).json({ success: false, message: 'This order is already paid.' });
     }
-    order.paymentStatus = 'paid';
-    order.paymentId = `COD_PAID_${Date.now()}`;
-    await order.save();
-    res.status(200).json({ success: true, message: 'COD Payment Collected!', order });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Update error', error: error.message });
+    logRequestError('Could not record COD payment collection', error);
+    res.status(500).json({ success: false, message: 'Could not record payment collection.' });
   }
 };
 
 // 4. Update Order Delivery Status
 exports.updateOrderStatus = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ success: false, message: 'Order reference is invalid.' });
+  }
   try {
-    const { status } = req.body;
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { status } = body;
     if (!['pending', 'shipped', 'delivered', 'cancelled'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Choose a valid order status.' });
     }
     const order = await Order.findByIdAndUpdate(req.params.id, { status }, { new: true, runValidators: true });
-    if (!order) return res.status(404).json({ success: false, message: 'Order nahi mila' });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
     res.status(200).json({ success: true, message: `Order status updated to ${status}`, order });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Status update error', error: error.message });
+    logRequestError('Could not update order delivery status', error);
+    res.status(500).json({ success: false, message: 'Could not update order status.' });
   }
 };

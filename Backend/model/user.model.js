@@ -4,26 +4,32 @@ const userSchema = new mongoose.Schema({
     name: {
         type: String,
         required: true,
+        trim: true,
+        minlength: 2,
+        maxlength: 100
     },
     email: {
         type: String,
         unique: true,
         sparse: true,
         lowercase: true,
-        trim: true
+        trim: true,
+        maxlength: 254
     },
     phone: {
         type: String,
         unique: true,
         sparse: true,
-        trim: true
+        trim: true,
+        maxlength: 16
     },
     password: {
         type: String,
         required: function passwordRequired() {
             return this.authProvider === 'password';
         },
-        default: null
+        default: null,
+        select: false
     },
     authProvider: { type: String, enum: ['password', 'google'], default: 'password' },
     role: {
@@ -35,11 +41,11 @@ const userSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
-    verificationOtpHash: { type: String, default: null },
-    verificationOtpExpiresAt: { type: Date, default: null },
-    verificationOtpAttempts: { type: Number, default: 0 },
-    verificationOtpSentAt: { type: Date, default: null },
-    googleId: { type: String, default: null }
+    verificationOtpHash: { type: String, default: null, select: false },
+    verificationOtpExpiresAt: { type: Date, default: null, select: false },
+    verificationOtpAttempts: { type: Number, default: 0, select: false },
+    verificationOtpSentAt: { type: Date, default: null, select: false },
+    googleId: { type: String, default: null, select: false }
 });
 
 userSchema.pre('validate', function requireContact() {

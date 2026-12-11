@@ -3,6 +3,8 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const path = require('node:path');
 const mongoose = require('mongoose');
+const helmet = require('helmet');
+const { apiLimiter } = require('./middleware/rateLimiters');
 
 
 // to give info about the exact path of env by dotenv.
@@ -29,8 +31,30 @@ const allowedOrigins = (process.env.CORS_ORIGIN || '')
 // ye security gate jisse hacker pata na kar sake ki server konse framework pe run kar rha his.
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+      'script-src': ["'self'", 'https://accounts.google.com', 'https://checkout.razorpay.com'],
+      'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://accounts.google.com'],
+      'font-src': ["'self'", 'https://fonts.gstatic.com'],
+      'img-src': ["'self'", 'data:', 'https://res.cloudinary.com', 'https://*.googleusercontent.com'],
+      'connect-src': ["'self'", 'https://accounts.google.com', 'https://oauth2.googleapis.com', 'https://*.razorpay.com'],
+      'frame-src': ["'self'", 'https://accounts.google.com', 'https://*.razorpay.com'],
+      'upgrade-insecure-requests': process.env.NODE_ENV === 'production' ? [] : null
+    }
+  }
+}));
 app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : false }));
-app.use(express.json({ limit: '32kb' }));
+app.use('/api', apiLimiter);
+app.use(express.json({
+  limit: '32kb',
+  verify(req, res, buffer) {
+    if (req.originalUrl.split('?')[0] === '/api/payment/webhook') {
+      req.rawBody = Buffer.from(buffer);
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '32kb' }));
 
 
@@ -103,8 +127,10 @@ app.use((error, req, res, next) => {
 
 async function startServer() {
   if (!process.env.MONGO_URI) throw new Error('MONGO_URI must be configured.');
-  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET must be configured.');
-  await require('./controller/config/db')();
+  if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
+    throw new Error('JWT_SECRET must contain at least 32 bytes of random data.');
+  }
+  await require('./config/db')();
 
 
   const User = require('./model/user.model');
@@ -144,6 +170,9 @@ async function startServer() {
   const host = process.env.HOST || '0.0.0.0';
   return new Promise((resolve, reject) => {
     const server = app.listen(port, host);
+    server.requestTimeout = 30000;
+    server.headersTimeout = 10000;
+    server.keepAliveTimeout = 5000;
     server.once('listening', () => {
       console.log(`Gayatri Traders server listening on ${host}:${port}`);
       resolve(server);
@@ -156,7 +185,26 @@ async function startServer() {
 
 // ye check akrta hai ki ye file direct run ho rhi hai ya kisi aur file se import ho rhi hai.
 if (require.main === module) {
-  startServer().catch((error) => {
+  startServer().then((server) => {
+    let shuttingDown = false;
+    const shutdown = (signal) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`Received ${signal}; closing the server.`);
+      server.close((error) => {
+        if (error) {
+          console.error('Could not close the HTTP server cleanly:', error);
+          process.exitCode = 1;
+        }
+        mongoose.disconnect().catch((disconnectError) => {
+          console.error('Could not disconnect from MongoDB cleanly:', disconnectError);
+          process.exitCode = 1;
+        });
+      });
+    };
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+  }).catch((error) => {
     console.error('Could not start the server:', error.message);
     process.exitCode = 1;
   });

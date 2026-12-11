@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Order = require('../model/order.model');
 const sendEmail = require('../utilis/sendEmail');
 const { CheckoutValidationError, validateCheckout } = require('../utilis/validateCheckout');
+const { parsePagination, setPaginationHeaders } = require('../utilis/pagination');
 
 const ORDER_STATUSES = new Set(['pending', 'shipped', 'delivered', 'cancelled']);
 
@@ -10,6 +11,7 @@ const createOrder = async (req, res) => {
   try {
     checkout = validateCheckout({ ...req.body, paymentMethod: 'COD' });
     const order = await Order.create({
+      user: req.user?._id || null,
       customerEmail: checkout.customerEmail,
       items: checkout.items,
       totalAmount: checkout.totalAmount,
@@ -88,12 +90,22 @@ const myOrders = async (req, res) => {
 };
 
 const getOrders = async (req, res) => {
+  const pagination = parsePagination(req.query, { defaultLimit: 500, maxLimit: 500 });
+  if (!pagination) {
+    return res.status(400).json({ message: 'Page and limit must be positive integers.' });
+  }
+
   try {
-    const orders = await Order.find({})
-      .populate('user', 'name email')
-      .populate('items.productId', 'name price')
-      .sort({ createdAt: -1 })
-      .limit(500);
+    const [orders, total] = await Promise.all([
+      Order.find({})
+        .populate('user', 'name email')
+        .populate('items.productId', 'name price')
+        .sort({ createdAt: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit),
+      Order.countDocuments({})
+    ]);
+    setPaginationHeaders(res, pagination, total);
     return res.json(orders);
   } catch (error) {
     console.error('Could not fetch orders:', error);
@@ -102,7 +114,11 @@ const getOrders = async (req, res) => {
 };
 
 const updateOrderStatus = async (req, res) => {
-  const { status } = req.body;
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ success: false, message: 'Order reference is invalid.' });
+  }
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const { status } = body;
   if (!ORDER_STATUSES.has(status)) {
     return res.status(400).json({ success: false, message: 'Choose a valid order status.' });
   }
